@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "ChatDots · ChatGPT Bookmarks",
+  "version": "0.3.0",
+  "description": "在 ChatGPT 消息段落上打点，每个聊天独立保存，点击即可返回。",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "commands": {
+    "mark-dot": { "suggested_key": { "default": "Ctrl+Shift+Y" }, "description": "在选中或鼠标指向的段落打点" },
+    "previous-dot": { "suggested_key": { "default": "Ctrl+Shift+Up" }, "description": "跳到上一个圆点" },
+    "next-dot": { "suggested_key": { "default": "Ctrl+Shift+Down" }, "description": "跳到下一个圆点" }
+  },
+  "content_scripts": [{
+    "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+    "js": ["content.js"],
+    "run_at": "document_idle"
+  }]
+}
