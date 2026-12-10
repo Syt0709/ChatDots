@@ -172,6 +172,8 @@ No **＋** button? Check that the URL includes `/c/` and refresh the page. You c
 
 ## Development / 开发
 
+**0.3.2 — 暂停滚动期间的定位 / No positioning during scrolling:** 滚轮、触摸滚动开始时暂时隐藏段落圆点和加号，停止约 180ms 后恢复。滚动期间不读取所有书签的布局位置；缓存单个段落定位，并忽略输入区、侧栏的无关内容变化。Dots and the hover button temporarily disappear while scrolling and return after about 180ms of inactivity. Anchor positioning is paused during scrolling; cached paragraph anchors and filtered mutation handling reduce follow-up work. In the 4,000-paragraph / 40-dot / 60-tick benchmark, layout reads fell from 2,520 in 0.3.1 to 40 in 0.3.2 (one positioning pass after scrolling stopped). This measures layout API calls, not actual FPS.
+
 **0.3.1 — 滚动性能 / Scroll performance:** 缓存消息与书签定位、复用圆点按钮，分离布局读取与写入；滚动时暂停悬浮段落扫描，网页内容变化后在滚动结束时重新定位。Cached anchors and reused marker nodes keep document scans and marker creation out of steady-state scrolling. Content changes invalidate anchors; rebuilding is deferred until scrolling settles.
 
 Run `node scripts/performance.cjs` for a reproducible headless Edge benchmark (4,000 paragraphs, 40 dots, 60 scroll ticks). In the same synthetic workload, 0.3.0 performed 4,674 document queries and inserted 173 marker nodes during scrolling; 0.3.1 performed zero of either and reused the original nodes. These are DOM-work counters, not FPS measurements or a guarantee for every ChatGPT page.

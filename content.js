@@ -18,12 +18,13 @@
     .gutter { position:fixed; top:76px; bottom:100px; width:24px; border-left:1px solid var(--line); pointer-events:none; z-index:2147483644; }
     .gutter-dot { position:absolute; left:-12px; width:24px; height:24px; padding:0; border:0; border-radius:50%; color:var(--accent); background:var(--bg); pointer-events:auto; font-size:19px; line-height:24px; }
     .gutter-dot.active { outline:2px solid var(--accent); outline-offset:1px; }
+    .gutter.scrolling .gutter-dot { visibility:hidden; }
     footer { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; display:flex; flex-wrap:wrap; gap:4px; } a { color:var(--accent); text-decoration:none; } .status { color:var(--muted); font-size:12px; } select { max-width:100%; padding:7px; margin:8px 0; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; }
     @media(prefers-color-scheme:dark) { :host { --bg:#202523; --fg:#e5eee9; --line:#424b46; --accent:#58d9a6; --muted:#a3b3aa; } }
   </style>
   <button class="toggle" aria-label="打开聊天圆点书签" aria-expanded="false">● <span class="count">0</span></button>
   <section class="panel" aria-label="聊天圆点书签" hidden>
-    <header><h2>ChatDots <span class="quiet">0.3.1</span></h2><button class="plain close" aria-label="关闭目录">×</button></header>
+    <header><h2>ChatDots <span class="quiet">0.3.2</span></h2><button class="plain close" aria-label="关闭目录">×</button></header>
     <p class="quiet">Ctrl+Shift+Y 打点；Ctrl+Shift+↑ / ↓ 跳到上一个 / 下一个圆点。可在 edge://extensions/shortcuts 修改快捷键。</p>
     <label class="quiet" for="scope">书签范围</label><select id="scope"><option value="current">当前聊天</option><option value="all">所有聊天 · 管理</option></select>
     <div class="list"></div><p class="status" role="status" aria-live="polite"></p>
@@ -37,6 +38,7 @@
   let activeDot = null, gutterFrame = 0;
   let anchorRevision = 0, loadedRevision = -1, loadedCache = [], scrolling = false, scrollTimer;
   const markers = new Map();
+  const resolvedAnchors = new Map();
   function loadedDots(rebuild = true) {
     if (loadedRevision === anchorRevision) return loadedCache;
     if (!rebuild) return loadedCache.filter(x => x.el.isConnected);
@@ -47,6 +49,7 @@
   }
   function drawGutter() {
     gutterFrame = 0;
+    if (scrolling) return;
     const gutter = $('.gutter');
     const loaded = loadedDots(!scrolling);
     // Read layout before changing styles or adding nodes.
@@ -69,7 +72,7 @@
       if (!marker.hidden) marker.style.transform = `translateY(${y - 76 - 12}px)`;
     }
   }
-  function scheduleGutter() { if (!gutterFrame) gutterFrame = requestAnimationFrame(drawGutter); }
+  function scheduleGutter() { if (!scrolling && !gutterFrame) gutterFrame = requestAnimationFrame(drawGutter); }
   function navigateDots(direction) {
     const loaded = loadedDots();
     if (!loaded.length) { status(dots.length ? '标记段落尚未加载，请先上翻加载历史消息。' : '当前聊天还没有圆点。'); return; }
@@ -113,6 +116,8 @@
       messageStart:normalize(msg.textContent).slice(0,160), blockIndex:blocks(msg).indexOf(el), text:text.slice(0,500), label:text.slice(0,100) };
   }
   function resolve(dot) {
+    const cached=resolvedAnchors.get(dot.id);
+    if (cached?.isConnected && normalize(cached.textContent).startsWith(dot.text)) return cached;
     const all = messages();
     let msg = all.find(m => dot.messageId && messageId(m) === dot.messageId);
     if (!msg) {
@@ -125,10 +130,12 @@
         .find(el => messageFor(el) === el && normalize(el.textContent).startsWith(dot.text));
     }
     if (!msg) return null;
-    if (dot.blockIndex === -1 && normalize(msg.textContent).startsWith(dot.text)) return msg;
+    if (dot.blockIndex === -1 && normalize(msg.textContent).startsWith(dot.text)) { resolvedAnchors.set(dot.id,msg); return msg; }
     const candidates = blocks(msg);
     const matches = candidates.filter(n => normalize(n.textContent).startsWith(dot.text));
-    return matches.includes(candidates[dot.blockIndex]) ? candidates[dot.blockIndex] : matches[0] || null;
+    const found=matches.includes(candidates[dot.blockIndex]) ? candidates[dot.blockIndex] : matches[0] || null;
+    if (found) resolvedAnchors.set(dot.id,found);
+    return found;
   }
   function status(text) { $('.status').textContent = text; $('.toggle').title = text || '打开聊天圆点书签'; }
   function mutate(id, fn) {
@@ -149,6 +156,8 @@
       const data = await chrome.storage.local.get(scope === 'all' ? null : id ? prefix+id : []);
       if (version !== loadVersion || id !== current) return;
       dots = data[prefix+id]?.dots || [];
+      const ids=new Set(dots.map(dot=>dot.id));
+      for(const id of resolvedAnchors.keys()) if (!ids.has(id)) resolvedAnchors.delete(id);
       anchorRevision++;
       $('.count').textContent = dots.length;
       $('.clear').disabled = !id || !dots.length;
@@ -256,23 +265,30 @@
     }
     return found;
   }
-  document.addEventListener('scroll', e => {
+  function beginScroll(e) {
     if (e.composedPath().includes(host)) return;
-    if (!scrolling) $('.add').hidden=true;
+    if (!scrolling) { $('.add').hidden=true; $('.gutter').classList.add('scrolling'); }
     scrolling=true;
     clearTimeout(scrollTimer);
-    scrollTimer=setTimeout(() => { scrolling=false; scheduleGutter(); },120);
-    scheduleGutter();
-  }, {capture:true,passive:true});
+    scrollTimer=setTimeout(() => {
+      scrolling=false; $('.gutter').classList.remove('scrolling'); scheduleGutter();
+    },180);
+  }
+  document.addEventListener('scroll', beginScroll, {capture:true,passive:true});
   window.addEventListener('resize', scheduleGutter);
   let contentTimer;
-  new MutationObserver(() => {
+  new MutationObserver(records => {
+    const relevant=records.some(record=> {
+      const el=record.target.nodeType===1 ? record.target : record.target.parentElement;
+      return el?.closest('main,[role="main"],[data-message-author-role]') && !el.closest('form,[role="textbox"],nav,aside');
+    });
+    if(!relevant) return;
     anchorRevision++;
     clearTimeout(contentTimer);
     contentTimer=setTimeout(scheduleGutter,150);
   }).observe(document.body,{childList:true,subtree:true,characterData:true});
-  document.addEventListener('wheel', () => { activeDot=null; }, {passive:true});
-  document.addEventListener('touchstart', () => { activeDot=null; scheduleGutter(); }, {passive:true});
+  document.addEventListener('wheel', e => { activeDot=null; beginScroll(e); }, {passive:true});
+  document.addEventListener('touchmove', e => { activeDot=null; beginScroll(e); }, {passive:true});
   // Window capture runs before ChatGPT's document handlers (including type-to-focus).
   window.addEventListener('keydown', e => {
     if (e.key==='Escape') { open(false); $('.add').hidden=true; }
@@ -293,7 +309,7 @@
   let pendingHash=null, attempts=0;
   setInterval(() => {
     const id=chatId();
-    if (id!==current) { current=id; target=null; selectedTarget=null; activeDot=null; loadedCache=[]; anchorRevision++; $('.add').hidden=true; scheduleGutter(); status(''); refresh(); }
+    if (id!==current) { current=id; target=null; selectedTarget=null; activeDot=null; loadedCache=[]; resolvedAnchors.clear(); anchorRevision++; $('.add').hidden=true; scheduleGutter(); status(''); refresh(); }
     const hash=location.hash.match(/^#chatgpt-dot=(.+)$/)?.[1];
     if (hash && hash!==pendingHash) { pendingHash=hash; attempts=0; }
     if (hash && attempts++ < 20) {
