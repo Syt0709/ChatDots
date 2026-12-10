@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatDots · ChatGPT Bookmarks",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "在 ChatGPT 消息段落上打点，每个聊天独立保存，点击即可返回。",
   "permissions": ["storage"],
   "background": { "service_worker": "background.js" },

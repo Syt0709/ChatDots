@@ -88,6 +88,10 @@ ui.querySelector('.close').click();
 document.getElementById('composer').dispatchEvent(new MouseEvent('pointerover',{bubbles:true,clientX:9999,clientY:9999}));
 assert(ui.querySelector('.add').hidden,'ignore composer');
 assert(window.testErrors.length===0,'no runtime errors');
+// Anchor caches must recover when ChatGPT replaces message DOM.
+const oldWriting=document.getElementById('writing');oldWriting.replaceWith(oldWriting.cloneNode(true));await wait(220);
+ui.querySelector('.jump').click();
+assert(ui.querySelector('.status').textContent.includes('已跳转'),'replaced DOM anchor recovery');
 document.getElementById('result').textContent='PASS: storage, resolve, isolation, management, writing card, selection, silent shortcuts, held key, previous/next dot, boundary, gutter, manual directory';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.message+' | '+ui.querySelector('.status').textContent+' | '+JSON.stringify(data)+' | '+JSON.stringify(window.testErrors);}
 })();</script>`;

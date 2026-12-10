@@ -23,7 +23,7 @@
   </style>
   <button class="toggle" aria-label="打开聊天圆点书签" aria-expanded="false">● <span class="count">0</span></button>
   <section class="panel" aria-label="聊天圆点书签" hidden>
-    <header><h2>ChatDots <span class="quiet">0.3.0</span></h2><button class="plain close" aria-label="关闭目录">×</button></header>
+    <header><h2>ChatDots <span class="quiet">0.3.1</span></h2><button class="plain close" aria-label="关闭目录">×</button></header>
     <p class="quiet">Ctrl+Shift+Y 打点；Ctrl+Shift+↑ / ↓ 跳到上一个 / 下一个圆点。可在 edge://extensions/shortcuts 修改快捷键。</p>
     <label class="quiet" for="scope">书签范围</label><select id="scope"><option value="current">当前聊天</option><option value="all">所有聊天 · 管理</option></select>
     <div class="list"></div><p class="status" role="status" aria-live="polite"></p>
@@ -35,25 +35,38 @@
   let current = chatId(), dots = [], target = null, queue = Promise.resolve(), loadVersion = 0;
   let scope = 'current';
   let activeDot = null, gutterFrame = 0;
-  function loadedDots() {
-    return dots.map(dot => ({dot, el:resolve(dot)})).filter(x => x.el).sort((a,b) =>
+  let anchorRevision = 0, loadedRevision = -1, loadedCache = [], scrolling = false, scrollTimer;
+  const markers = new Map();
+  function loadedDots(rebuild = true) {
+    if (loadedRevision === anchorRevision) return loadedCache;
+    if (!rebuild) return loadedCache.filter(x => x.el.isConnected);
+    loadedCache = dots.map(dot => ({dot, el:resolve(dot)})).filter(x => x.el).sort((a,b) =>
       a.el === b.el ? 0 : a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    loadedRevision = anchorRevision;
+    return loadedCache;
   }
   function drawGutter() {
     gutterFrame = 0;
-    const gutter = $('.gutter'); gutter.replaceChildren();
-    const loaded = loadedDots();
+    const gutter = $('.gutter');
+    const loaded = loadedDots(!scrolling);
+    // Read layout before changing styles or adding nodes.
+    const positions = loaded.map(({dot,el}) => ({dot, rect:el.getBoundingClientRect()}));
+    const left = positions.length ? Math.max(12, positions[0].rect.left - 24) : 12;
     gutter.hidden = !loaded.length;
-    if (!loaded.length) return;
-    const reference = messages().find(el => el.getBoundingClientRect().width > 0) || loaded[0].el;
-    gutter.style.left = Math.max(12, reference.getBoundingClientRect().left - 24) + 'px';
-    for (const {dot,el} of loaded) {
-      const y = el.getBoundingClientRect().top + 12;
-      if (y < 76 || y > innerHeight - 100) continue;
-      const marker = button('●', 'gutter-dot' + (activeDot === dot.id ? ' active' : ''), () => jumpTo(dot));
-      marker.style.top = (y - 76 - 12) + 'px';
-      marker.title = dot.label; marker.setAttribute('aria-label', '跳到圆点：' + dot.label);
-      gutter.append(marker);
+    gutter.style.left = left + 'px';
+    const live = new Set(loaded.map(x => x.dot.id));
+    for (const [id,marker] of markers) if (!live.has(id)) { marker.remove(); markers.delete(id); }
+    for (const {dot,rect} of positions) {
+      const y = rect.top + 12;
+      let marker = markers.get(dot.id);
+      if (!marker) {
+        marker = button('●', 'gutter-dot', () => jumpTo(dot));
+        marker.title = dot.label; marker.setAttribute('aria-label', '跳到圆点：' + dot.label);
+        markers.set(dot.id,marker); gutter.append(marker);
+      }
+      marker.hidden = y < 76 || y > innerHeight - 100;
+      marker.classList.toggle('active', activeDot === dot.id);
+      if (!marker.hidden) marker.style.transform = `translateY(${y - 76 - 12}px)`;
     }
   }
   function scheduleGutter() { if (!gutterFrame) gutterFrame = requestAnimationFrame(drawGutter); }
@@ -75,10 +88,14 @@
     return el.closest('[data-message-author-role]') || el.closest(turnSelector) || el.closest('main .markdown, main [data-message-id]') ||
       (el.closest('main') && el.closest('p,li,pre,h1,h2,h3,h4,h5,h6,blockquote,td'));
   }
+  let messageRevision = -1, messageCache = [];
   const messages = () => {
+    if (messageRevision === anchorRevision) return messageCache;
     const roots = [...document.querySelectorAll(rootSelector)];
     const nodes = roots.length ? roots : [...document.querySelectorAll('main p,main li,main pre,main h1,main h2,main h3,main h4,main h5,main h6,main blockquote,main td')];
-    return [...new Set(nodes.map(messageFor).filter(Boolean))];
+    messageCache = [...new Set(nodes.map(messageFor).filter(Boolean))];
+    messageRevision = anchorRevision;
+    return messageCache;
   };
   const messageId = msg => msg.getAttribute('data-message-id') || msg.getAttribute('data-turn-id') || msg.getAttribute('data-testid');
   const blocks = msg => {
@@ -132,6 +149,7 @@
       const data = await chrome.storage.local.get(scope === 'all' ? null : id ? prefix+id : []);
       if (version !== loadVersion || id !== current) return;
       dots = data[prefix+id]?.dots || [];
+      anchorRevision++;
       $('.count').textContent = dots.length;
       $('.clear').disabled = !id || !dots.length;
       const list = $('.list'); list.replaceChildren();
@@ -161,6 +179,8 @@
   function button(text, cls, action) { const b=document.createElement('button'); b.textContent=text; b.className=cls; b.onclick=action; return b; }
   function clearChat(id) { if (confirm('删除这个聊天的全部圆点？此操作无法撤销。')) mutate(id, () => []); }
   function jumpTo(dot) {
+    // Explicit navigation revalidates anchors even during a scrolling burst.
+    anchorRevision++;
     const el = resolve(dot);
     if (!el) { status('该段落尚未加载或已被编辑。请向上滚动加载历史消息后重试。'); return false; }
     activeDot = dot.id; scheduleGutter();
@@ -185,7 +205,7 @@
     const node = selection.anchorNode;
     const el = node?.nodeType === 1 ? node : node?.parentElement;
     const msg = messageFor(el);
-    return msg ? blocks(msg).find(n => n.contains(el)) || msg : null;
+    return msg ? blockFor(el,msg) : null;
   }
   document.addEventListener('selectionchange', () => {
     const found = selectionTarget();
@@ -212,6 +232,7 @@
     if (message.command === 'next-dot') navigateDots(1);
   });
   function hover(e) {
+    if (scrolling) return;
     if (e.composedPath().includes(host)) return;
     const msg=messageFor(e.target);
     if (!msg) {
@@ -219,22 +240,38 @@
       if (r && e.clientX >= r.left-44 && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return;
       $('.add').hidden=true; return;
     }
-    const found=blocks(msg).find(n => n.contains(e.target));
-    target=found || msg;
+    target=blockFor(e.target,msg);
     const rect=target.getBoundingClientRect();
     $('.add').style.left=Math.max(4,Math.min(innerWidth-40,rect.left-36))+'px';
     $('.add').style.top=Math.max(4,Math.min(innerHeight-36,Math.max(rect.top,e.clientY-16)))+'px';
     $('.add').hidden=false;
   }
   document.addEventListener('pointerover', hover, true);
-  document.addEventListener('scroll', () => { $('.add').hidden=true; scheduleGutter(); }, true);
+  function blockFor(el,msg) {
+    let found=el.closest('p,li,pre,h1,h2,h3,h4,h5,h6,blockquote,td');
+    if (!found || !msg.contains(found)) return msg;
+    let parent=found.parentElement?.closest('p,li,pre,h1,h2,h3,h4,h5,h6,blockquote,td');
+    while (parent && parent !== msg && msg.contains(parent)) {
+      found=parent; parent=found.parentElement?.closest('p,li,pre,h1,h2,h3,h4,h5,h6,blockquote,td');
+    }
+    return found;
+  }
+  document.addEventListener('scroll', e => {
+    if (e.composedPath().includes(host)) return;
+    if (!scrolling) $('.add').hidden=true;
+    scrolling=true;
+    clearTimeout(scrollTimer);
+    scrollTimer=setTimeout(() => { scrolling=false; scheduleGutter(); },120);
+    scheduleGutter();
+  }, {capture:true,passive:true});
   window.addEventListener('resize', scheduleGutter);
   let contentTimer;
   new MutationObserver(() => {
+    anchorRevision++;
     clearTimeout(contentTimer);
     contentTimer=setTimeout(scheduleGutter,150);
   }).observe(document.body,{childList:true,subtree:true,characterData:true});
-  document.addEventListener('wheel', () => { activeDot=null; scheduleGutter(); }, {passive:true});
+  document.addEventListener('wheel', () => { activeDot=null; }, {passive:true});
   document.addEventListener('touchstart', () => { activeDot=null; scheduleGutter(); }, {passive:true});
   // Window capture runs before ChatGPT's document handlers (including type-to-focus).
   window.addEventListener('keydown', e => {
@@ -256,7 +293,7 @@
   let pendingHash=null, attempts=0;
   setInterval(() => {
     const id=chatId();
-    if (id!==current) { current=id; target=null; selectedTarget=null; activeDot=null; $('.add').hidden=true; status(''); refresh(); }
+    if (id!==current) { current=id; target=null; selectedTarget=null; activeDot=null; loadedCache=[]; anchorRevision++; $('.add').hidden=true; scheduleGutter(); status(''); refresh(); }
     const hash=location.hash.match(/^#chatgpt-dot=(.+)$/)?.[1];
     if (hash && hash!==pendingHash) { pendingHash=hash; attempts=0; }
     if (hash && attempts++ < 20) {
